@@ -9,8 +9,10 @@
 # so existing data volumes are unaffected. See sonicsort/generate.py.
 
 ARG ALPINE_BASE=alpine:3.24
+# The compiler for gosu is our own Go build, not a registry pull.
+ARG GOLANG_BASE=basewarden-golang:basewarden
 
-FROM golang:1.27-alpine AS gosu
+FROM ${GOLANG_BASE} AS gosu
 ARG GOSU_VERSION=1.19
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go install -trimpath -ldflags "-s -w" "github.com/tianon/gosu@${GOSU_VERSION}"
