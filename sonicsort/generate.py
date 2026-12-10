@@ -73,7 +73,7 @@ ARG GOSU_VERSION={gosu_version}
 ENV CGO_ENABLED=0 GOBIN=/out
 RUN set -eux; \\
 	apt-get update; \\
-	apt-get install -y --no-install-recommends golang-go; \\
+	apt-get install -y --no-install-recommends ca-certificates golang-go; \\
 	rm -rf /var/lib/apt/lists/*; \\
 	go install -trimpath -ldflags "-s -w" "github.com/tianon/gosu@${{GOSU_VERSION}}"
 
