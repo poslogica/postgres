@@ -12,7 +12,9 @@ Changes from upstream, nothing else:
   1. gosu: upstream downloads tianon/gosu's prebuilt release, compiled with
      an old Go toolchain whose stdlib CVEs come along with it (4 Critical /
      32 High in SonicSort's image scan). Replaced by the same GOSU_VERSION
-     built from source on a current golang image.
+     built from source on our own Go base (${GOLANG_BASE}, basewarden-golang,
+     built locally by basewarden) -- a static CGO_ENABLED=0 binary, so what
+     the Alpine-based Go base builds runs on the Debian base too.
   2. A weekly `apk upgrade` (OS_PATCH_WEEK cache-buster), placed after the
      PostgreSQL compile layer so a weekly rebuild only re-runs that cheap
      layer.
@@ -68,23 +70,20 @@ RUN set -eux; \\
 """
 
 GOSU_STAGE_DEBIAN = """\
-FROM ${{DEBIAN_BASE}} AS gosu
+FROM ${{GOLANG_BASE}} AS gosu
 ARG GOSU_VERSION={gosu_version}
-ENV CGO_ENABLED=0 GOBIN=/out
-RUN set -eux; \\
-	apt-get update; \\
-	apt-get install -y --no-install-recommends ca-certificates golang-go; \\
-	rm -rf /var/lib/apt/lists/*; \\
-	go install -trimpath -ldflags "-s -w" "github.com/tianon/gosu@${{GOSU_VERSION}}"
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+RUN go install -trimpath -ldflags "-s -w" "github.com/tianon/gosu@${{GOSU_VERSION}}"
 
 """
 
 GOSU_COPY_DEBIAN = """\
-# gosu for easy step-down from root -- built from source on Debian's Go in the
-# gosu stage above (see sonicsort/generate.py) instead of downloading the
-# prebuilt release binary.
+# gosu for easy step-down from root -- built from source in the gosu stage
+# above (see sonicsort/generate.py) instead of downloading the prebuilt
+# release binary. Static (CGO_ENABLED=0), so the musl-built binary runs on
+# Debian.
 ENV GOSU_VERSION {gosu_version}
-COPY --from=gosu /out/gosu /usr/local/bin/gosu
+COPY --from=gosu /go/bin/gosu /usr/local/bin/gosu
 RUN set -eux; \\
 	gosu --version; \\
 	gosu nobody true
@@ -97,8 +96,9 @@ HEADER_DEBIAN = """\
 # change the generator and re-run it instead.
 #
 # Debian variant of the fork's patched image: gosu is rebuilt from source on
-# Debian's Go instead of downloading the prebuilt release binary, and a weekly
-# apt-get upgrade carries the distro's fixes (OS_PATCH_WEEK cache-buster).
+# our own Go build (basewarden-golang, static so it runs on Debian) instead of
+# downloading the prebuilt release binary, and a weekly apt-get upgrade carries
+# the distro's fixes (OS_PATCH_WEEK cache-buster).
 # Everything else (PG_VERSION, configure flags, entrypoint, postgres uid 999)
 # is upstream's, so existing data volumes are unaffected.
 """
@@ -184,9 +184,10 @@ def generate(variant: str) -> Path:
 
 def generate_debian(src: Path, text: str, gosu_version: str) -> Path:
     """Debian variant: same idea, but the base is ${DEBIAN_BASE}, gosu is built
-    on Debian's Go, and the weekly refresh is apt-get upgrade. Upstream's root
-    entrypoint and postgres uid 999 stay as they are (nuq-postgres relies on
-    the entrypoint's initdb)."""
+    on our own Go base (${GOLANG_BASE}; a static CGO_ENABLED=0 binary, so the
+    musl-built gosu runs on Debian), and the weekly refresh is apt-get upgrade.
+    Upstream's root entrypoint and postgres uid 999 stay as they are
+    (nuq-postgres relies on the entrypoint's initdb)."""
     debian = re.search(r"^FROM (debian:\S+)$", text, re.M)
     if not debian:
         sys.exit(f"{src}: no 'FROM debian:' or 'FROM alpine:' -- update generate.py")
@@ -200,8 +201,12 @@ def generate_debian(src: Path, text: str, gosu_version: str) -> Path:
     text = text.replace(f"FROM {debian.group(1)}\n", "FROM ${DEBIAN_BASE}\n", 1)
     text = re.sub(r"^(FROM \$\{DEBIAN_BASE\}\n)",
                   GOSU_STAGE_DEBIAN.format(gosu_version=gosu_version) + r"\1", text, count=1, flags=re.M)
-    text = re.sub(r"^(FROM \$\{DEBIAN_BASE\} AS gosu)",
-                  f"ARG DEBIAN_BASE={debian.group(1)}\n\n" + r"\1", text, count=1, flags=re.M)
+    text = re.sub(r"^(FROM \$\{GOLANG_BASE\} AS gosu)",
+                  f"ARG DEBIAN_BASE={debian.group(1)}\n"
+                  "# The compiler for gosu is our own Go build, not a registry pull.\n"
+                  "ARG GOLANG_BASE=basewarden-golang:basewarden\n\n"
+                  + r"\1",
+                  text, count=1, flags=re.M)
 
     anchor = "COPY docker-entrypoint.sh"
     if anchor not in text:
