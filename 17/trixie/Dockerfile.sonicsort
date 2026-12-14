@@ -4,21 +4,20 @@
 # change the generator and re-run it instead.
 #
 # Debian variant of the fork's patched image: gosu is rebuilt from source on
-# Debian's Go instead of downloading the prebuilt release binary, and a weekly
-# apt-get upgrade carries the distro's fixes (OS_PATCH_WEEK cache-buster).
+# our own Go build (basewarden-golang, static so it runs on Debian) instead of
+# downloading the prebuilt release binary, and a weekly apt-get upgrade carries
+# the distro's fixes (OS_PATCH_WEEK cache-buster).
 # Everything else (PG_VERSION, configure flags, entrypoint, postgres uid 999)
 # is upstream's, so existing data volumes are unaffected.
 
 ARG DEBIAN_BASE=debian:trixie-slim
+# The compiler for gosu is our own Go build, not a registry pull.
+ARG GOLANG_BASE=basewarden-golang:basewarden
 
-FROM ${DEBIAN_BASE} AS gosu
+FROM ${GOLANG_BASE} AS gosu
 ARG GOSU_VERSION=1.20
-ENV CGO_ENABLED=0 GOBIN=/out
-RUN set -eux; \
-	apt-get update; \
-	apt-get install -y --no-install-recommends ca-certificates golang-go; \
-	rm -rf /var/lib/apt/lists/*; \
-	go install -trimpath -ldflags "-s -w" "github.com/tianon/gosu@${GOSU_VERSION}"
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+RUN go install -trimpath -ldflags "-s -w" "github.com/tianon/gosu@${GOSU_VERSION}"
 
 FROM ${DEBIAN_BASE}
 
@@ -52,11 +51,12 @@ RUN set -ex; \
 	; \
 	rm -rf /var/lib/apt/lists/*
 
-# gosu for easy step-down from root -- built from source on Debian's Go in the
-# gosu stage above (see sonicsort/generate.py) instead of downloading the
-# prebuilt release binary.
+# gosu for easy step-down from root -- built from source in the gosu stage
+# above (see sonicsort/generate.py) instead of downloading the prebuilt
+# release binary. Static (CGO_ENABLED=0), so the musl-built binary runs on
+# Debian.
 ENV GOSU_VERSION 1.20
-COPY --from=gosu /out/gosu /usr/local/bin/gosu
+COPY --from=gosu /go/bin/gosu /usr/local/bin/gosu
 RUN set -eux; \
 	gosu --version; \
 	gosu nobody true
